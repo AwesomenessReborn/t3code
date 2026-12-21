@@ -29,10 +29,11 @@ const MAX_KEPT = 256;
 const workerSource = rawAsset("assets/thumbnail.raw.cjs");
 
 class ImageThumbnailError extends Schema.TaggedError<ImageThumbnailError>()("ImageThumbnailError", {
+  stage: Schema.Literals(["worker-start", "worker-message", "file-read"]),
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return "Failed to make a thumbnail.";
+    return `Failed to make a thumbnail (${this.stage}).`;
   }
 }
 
@@ -50,7 +51,7 @@ const startWorker = Effect.gen(function* () {
         worker.on("error", () => {}).on("exit", () => ended.abort());
         return { worker, ended: ended.signal };
       },
-      catch: (cause) => new ImageThumbnailError({ cause }),
+      catch: (cause) => new ImageThumbnailError({ stage: "worker-start", cause }),
     }),
     ({ worker }) => Effect.promise(() => worker.terminate()),
   );
@@ -63,7 +64,7 @@ const startWorker = Effect.gen(function* () {
         if (image) worker.postMessage(image, [image.bytes.buffer]);
         return (await answer)[0] as Uint8Array | null;
       },
-      catch: (cause) => new ImageThumbnailError({ cause }),
+      catch: (cause) => new ImageThumbnailError({ stage: "worker-message", cause }),
     });
   // Its first message comes unasked, once it has loaded its package.
   yield* ask();
@@ -88,19 +89,23 @@ const make = Effect.gen(function* () {
   const sharedWorker = yield* RcRef.make({
     acquire: startWorker.pipe(
       Effect.timeout("2 seconds"),
-      Effect.tapError(
-        Effect.fnUntraced(function* (cause) {
-          startAgainAt = (yield* Clock.currentTimeMillis) + 60 * 60_000;
-          yield* Effect.logWarning("No thumbnails for an hour: their worker did not start.", {
-            cause,
-          });
+      Effect.tapError(() =>
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          startAgainAt = now + 60 * 60_000;
         }),
+      ),
+      Effect.tapError((cause) =>
+        Effect.logWarning("No thumbnails for an hour: their worker did not start.", { cause }),
       ),
     ),
     idleTimeToLive: "30 seconds",
   });
 
-  const shrink = Effect.fnUntraced(function* (path: string, file: OpenMediaFile, revision: string) {
+  const shrink = Effect.fn("ImageThumbnails.shrink")(function* (
+    path: string,
+    file: OpenMediaFile,
+    revision: string,
+  ) {
     // The request before this one may have had the same image, or found out that nothing works.
     const known = kept.get(revision);
     if (known !== undefined) return known;
@@ -113,7 +118,7 @@ const make = Effect.gen(function* () {
           read = (await file.handle.read(bytes, at, bytes.length - at, at)).bytesRead;
         }
       },
-      catch: (cause) => new ImageThumbnailError({ cause }),
+      catch: (cause) => new ImageThumbnailError({ stage: "file-read", cause }),
     });
     if (mediaFileRevision(yield* statMediaFile(path, file)) !== revision) return null;
     const size = readImageDimensions(bytes);

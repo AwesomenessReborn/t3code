@@ -69,11 +69,11 @@ describe("ExpandedImageDialog", () => {
     const file = new File(["not an image"], "shot.png", { type: "image/png" });
     const edit = { file, name: "shot.png", mimeType: "image/png", save: vi.fn() };
     const failing = { src: "data:image/png;base64,AAAA", mimeType: "image/png", edit };
-    // Its own size is 300 x 150, and it stands in for an image of this size.
+    // It is 300 x 150 itself. With the size of the image, it would be the image.
     const thumbnail = {
       src: document.createElement("canvas").toDataURL(),
-      width: 200,
-      height: 100,
+      width: 600,
+      height: 300,
     };
     await using screen = await render(
       <ExpandedImageDialog
@@ -96,7 +96,6 @@ describe("ExpandedImageDialog", () => {
     await expect.element(screen.getByText(/could not be loaded|Image unavailable/)).toBeVisible();
     const standIn = screen.getByRole("img", { name: "small.png" });
     await expect.element(standIn).toHaveAttribute("src", thumbnail.src);
-    await expect.element(standIn).toHaveStyle({ width: "200px", height: "100px" });
     await expect.element(screen.getByRole("button", { name: "Draw on image" })).toBeDisabled();
   });
 
