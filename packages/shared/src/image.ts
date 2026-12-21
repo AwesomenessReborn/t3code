@@ -66,3 +66,8 @@ export function imageMimeTypeFromBytes(bytes: Uint8Array): string | null {
     return "image/webp";
   return null;
 }
+
+/** On an asset URL, asks for a small copy of the image. A server that does not know it sends the file. */
+export const IMAGE_THUMBNAIL_PARAM = "thumbnail";
+
+export const imageThumbnailUrl = (assetUrl: string) => `${assetUrl}?${IMAGE_THUMBNAIL_PARAM}`;

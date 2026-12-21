@@ -6,6 +6,7 @@ import type {
   ScopedThreadRef,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts";
+import { imageThumbnailUrl } from "@t3tools/shared/image";
 import {
   isWindowsAbsolutePath,
   normalizeProjectPathForComparison,
@@ -32,12 +33,13 @@ import {
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { DRIVE_COLON } from "@t3tools/shared/markdownClipboard";
+import { useRemoteOpenState } from "../../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
 import { readProject, readThreadShell } from "../../state/entities";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
-import type { ExpandedImagePreview } from "./ExpandedImagePreview";
+import type { ExpandedImagePreview, ImageThumbnail } from "./ExpandedImagePreview";
 import { markdownImageGallery, markdownImageItems } from "./markdownImageGallery";
 
 const CHAT_MARKDOWN_MEDIA_MAX_WIDTH_CLASS_NAME = "max-w-[min(100%,30rem)]";
@@ -236,6 +238,8 @@ const CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME = cn(
  */
 export function ChatMarkdownImage(props: {
   readonly src: string | null;
+  /** Drawn here in place of `src`, which everything else still takes. */
+  readonly thumbnail?: ImageThumbnail | undefined;
   readonly sourceFailed?: boolean | undefined;
   readonly unavailableDetail?: string | undefined;
   readonly alt: string;
@@ -256,7 +260,7 @@ export function ChatMarkdownImage(props: {
   const m = useMessages();
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const src = props.src ?? loadedSrc;
+  const src = props.thumbnail?.src ?? props.src ?? loadedSrc;
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
   const settled = src !== null && !failed && (!props.standalone || loadedSrc !== null);
   // Cached images are complete before `onLoad` can fire.
@@ -264,7 +268,8 @@ export function ChatMarkdownImage(props: {
     if (!image) return;
     if (image.complete && image.naturalWidth > 0) setLoadedSrc(image.currentSrc || image.src);
     markdownImageItems.set(image, {
-      src,
+      src: props.src ?? src,
+      ...(props.thumbnail ? { thumbnail: props.thumbnail } : {}),
       name: props.alt.trim() || "image",
       actionsSource: props.actionsSource,
       ...(props.originalUrl ? { originalUrl: props.originalUrl } : {}),
@@ -495,6 +500,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   readonly srcFragment?: string;
   readonly standalone?: boolean | undefined;
   readonly maxHeightRem?: number | undefined;
+  /** Draw a small copy when the file is on another machine. For images up to 10rem tall. */
+  readonly thumbnail?: boolean | undefined;
   readonly style?: CSSProperties | undefined;
   /** The image's size known before its asset URL arrives, such as one its message recorded. */
   readonly knownSize?: AssetImageDimensions | undefined;
@@ -544,6 +551,11 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
         : fallbackSrc + (props.srcFragment ?? "");
   const knownSize =
     (assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined) ?? props.knownSize;
+  const isRemote = useRemoteOpenState(props.environmentId).mode !== "local-exec";
+  const thumbnail =
+    props.thumbnail && isRemote && assetUrl._tag === "Success" && assetUrl.imageDimensions
+      ? { ...assetUrl.imageDimensions, src: imageThumbnailUrl(assetUrl.url) }
+      : undefined;
   const maxHeightRem = props.maxHeightRem ?? 30;
   const unavailable = assetUrl._tag === "Failure" && fallbackSrc === undefined;
   const style =
@@ -589,6 +601,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     <ChatMarkdownImage
       key={JSON.stringify([props.environmentId, props.resource, props.srcFragment])}
       src={src}
+      thumbnail={thumbnail}
       sourceFailed={unavailable}
       unavailableDetail={unavailableDetail}
       alt={props.alt}

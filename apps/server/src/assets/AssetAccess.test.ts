@@ -1,3 +1,5 @@
+import * as NodeZlib from "node:zlib";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -16,9 +18,12 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { imageThumbnailUrl } from "@t3tools/shared/image";
+import { readImageDimensions } from "@t3tools/shared/imageDimensions";
 import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon";
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
+import { PhotonImage } from "@silvia-odwyer/photon-node";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -30,6 +35,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http";
 
 import * as AssetSigner from "./AssetSigner.ts";
+import * as ImageThumbnails from "./ImageThumbnails.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -220,6 +226,7 @@ const layerTest = Layer.mergeAll(
     Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
   ),
   WorkspacePreviewRevisions.layer,
+  ImageThumbnails.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) => {
@@ -2030,6 +2037,97 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         expect(yield* Effect.promise(() => unchanged.text())).toBe("");
       }),
     ),
+  );
+
+  it.effect("sends a small copy of a large image, and the file itself where there is none", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const shared = yield* Layer.build(
+          Layer.mergeAll(layerTest, Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)),
+        );
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-image-thumbnail-" });
+        const file = path.join(yield* fs.realPath(directory), "screen.png");
+        const { handler, dispose } = HttpRouter.toWebHandler(
+          layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+          { disableLogger: true },
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const askForThumbnail = Effect.fn(function* (image: Uint8Array, link?: "attachment") {
+          yield* fs.writeFile(file, image);
+          const issued = yield* issueAssetUrl({
+            resource: {
+              _tag: "media-file",
+              threadId: ThreadId.make("thread-thumbnail"),
+              path: file,
+              ...(link ? { disposition: link } : {}),
+            },
+          }).pipe(Effect.provide(shared));
+          const response = yield* Effect.promise(() =>
+            handler(new Request(imageThumbnailUrl(`http://localhost${issued.relativeUrl}`))),
+          );
+          expect(response.status).toBe(200);
+          return {
+            type: response.headers.get("content-type"),
+            bytes: new Uint8Array(yield* Effect.promise(() => response.arrayBuffer())),
+          };
+        });
+        const screenshot = (red: number, alpha = 255) => {
+          const pixels = new Uint8Array(1512 * 900 * 4);
+          for (let at = 0; at < pixels.length; at += 4) {
+            pixels.set([red, (at * 7919) % 251, 0, alpha], at);
+          }
+          return new PhotonImage(pixels, 1512, 900).get_bytes();
+        };
+        const redOf = (jpeg: Uint8Array) => {
+          const pixels = PhotonImage.new_from_byteslice(jpeg).get_raw_pixels();
+          let red = 0;
+          for (let at = 0; at < pixels.length; at += 4) red += pixels[at]!;
+          return red / (pixels.length / 4);
+        };
+
+        const first = yield* askForThumbnail(screenshot(200));
+        expect(first.type).toBe("image/jpeg");
+        expect(readImageDimensions(first.bytes)).toEqual({ width: 710, height: 423 });
+        expect(redOf(first.bytes)).toBeCloseTo(200, -1);
+
+        const rewritten = yield* askForThumbnail(screenshot(40));
+        expect(redOf(rewritten.bytes)).toBeCloseTo(40, -1);
+
+        const whole = screenshot(90);
+        const withChunk = (name: string, data: Uint8Array) => {
+          const chunk = Buffer.concat([Buffer.alloc(4), Buffer.from(name), data, Buffer.alloc(4)]);
+          chunk.writeUInt32BE(data.length);
+          chunk.writeUInt32BE(NodeZlib.crc32(chunk.subarray(4, -4)), chunk.length - 4);
+          return new Uint8Array(Buffer.concat([whole.subarray(0, 33), chunk, whole.subarray(33)]));
+        };
+        const withOrientation = (orientation: number) =>
+          withChunk(
+            "eXIf",
+            Buffer.from(`4d4d002a0000000800010112000300000001000${orientation}000000000000`, "hex"),
+          );
+        // A screenshot from a Mac has EXIF data and a colour profile.
+        expect((yield* askForThumbnail(withOrientation(1))).type).toBe("image/jpeg");
+        const profile = Buffer.from("RGB ".padStart(20).padEnd(200));
+        const coloured = yield* askForThumbnail(
+          withChunk("iCCP", Buffer.concat([Buffer.from("P3\0\0"), NodeZlib.deflateSync(profile)])),
+        );
+        expect(Buffer.from(coloured.bytes).includes(profile)).toBe(true);
+
+        const broken = whole.slice(0, whole.length / 2);
+        const seeThrough = screenshot(90, 128);
+        // A PNG may say at its end that it is turned.
+        const turned = new Uint8Array([...whole, ...Buffer.from("eXIf")]);
+        for (const image of [broken, seeThrough, turned, withOrientation(3)]) {
+          const { type, bytes } = yield* askForThumbnail(image);
+          expect(type).toBe("image/png");
+          expect(bytes).toEqual(image);
+        }
+        expect((yield* askForThumbnail(whole, "attachment")).bytes).toEqual(whole);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(

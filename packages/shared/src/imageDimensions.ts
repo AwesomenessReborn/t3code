@@ -6,14 +6,27 @@ export interface ImageDimensions {
 /** Allows several 64 KiB JPEG metadata segments before the dimensions header. */
 export const IMAGE_DIMENSIONS_HEADER_BYTES = 256 * 1024;
 
+/** As the file stores it. From orientation 5 on, a viewer turns it by a quarter. */
+interface StoredImage extends ImageDimensions {
+  readonly orientation?: number;
+}
+
 export function readImageDimensions(bytes: Uint8Array): ImageDimensions | null {
-  const dimensions = readPng(bytes) ?? readGif(bytes) ?? readWebp(bytes) ?? readJpeg(bytes);
-  return dimensions && dimensions.width > 0 && dimensions.height > 0 ? dimensions : null;
+  const image: StoredImage | null =
+    readPng(bytes) ?? readGif(bytes) ?? readWebp(bytes) ?? readJpeg(bytes);
+  if (!image || image.width <= 0 || image.height <= 0) return null;
+  const { width, height, orientation = 1 } = image;
+  return orientation < 5 ? { width, height } : { width: height, height: width };
+}
+
+/** The EXIF orientation of a PNG or JPEG: 1 is upright, also when the file does not say. */
+export function readImageOrientation(bytes: Uint8Array): number {
+  return (readPng(bytes) ?? readJpeg(bytes))?.orientation ?? 1;
 }
 
 const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
-function readPng(bytes: Uint8Array): ImageDimensions | null {
+function readPng(bytes: Uint8Array): StoredImage | null {
   if (bytes.length < 24) return null;
   if (
     bytes[0] !== 0x89 ||
@@ -34,8 +47,7 @@ function readPng(bytes: Uint8Array): ImageDimensions | null {
     const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
     if (end > bytes.length || type === "IDAT") break;
     if (type === "eXIf") {
-      if (!tiffOrientationSwapsAxes(bytes, offset + 8, end - 4)) break;
-      return { width: dimensions.height, height: dimensions.width };
+      return { ...dimensions, orientation: tiffOrientation(bytes, offset + 8, end - 4) };
     }
     offset = end;
   }
@@ -88,11 +100,11 @@ function readWebp(bytes: Uint8Array): ImageDimensions | null {
   }
 }
 
-function readJpeg(bytes: Uint8Array): ImageDimensions | null {
+function readJpeg(bytes: Uint8Array): StoredImage | null {
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
   const data = view(bytes);
   let offset = 2;
-  let rotated = false;
+  let orientation = 1;
   let frame: ImageDimensions | null = null;
   while (offset + 9 <= bytes.length) {
     if (bytes[offset] !== 0xff) break;
@@ -114,40 +126,38 @@ function readJpeg(bytes: Uint8Array): ImageDimensions | null {
       continue;
     }
     const length = data.getUint16(offset + 2);
-    // EXIF rotation swaps the displayed axes.
-    if (marker === 0xe1 && !rotated) {
-      rotated = exifOrientationSwapsAxes(bytes, offset + 4, offset + 2 + length);
+    if (marker === 0xe1 && orientation === 1) {
+      orientation = exifOrientation(bytes, offset + 4, offset + 2 + length);
     }
-    if (frame && rotated) return { width: frame.height, height: frame.width };
     if (length < 2) break;
     offset += 2 + length;
   }
-  return frame;
+  return frame && { ...frame, orientation };
 }
 
-function exifOrientationSwapsAxes(bytes: Uint8Array, start: number, end: number): boolean {
+function exifOrientation(bytes: Uint8Array, start: number, end: number): number {
   end = Math.min(end, bytes.length);
   if (end - start < 14 || String.fromCharCode(...bytes.subarray(start, start + 4)) !== "Exif") {
-    return false;
+    return 1;
   }
-  return tiffOrientationSwapsAxes(bytes, start + 6, end);
+  return tiffOrientation(bytes, start + 6, end);
 }
 
-function tiffOrientationSwapsAxes(bytes: Uint8Array, tiff: number, end: number): boolean {
-  if (end - tiff < 8) return false;
+function tiffOrientation(bytes: Uint8Array, tiff: number, end: number): number {
+  if (end - tiff < 8) return 1;
   const data = view(bytes);
   const littleEndian = bytes[tiff] === 0x49 && bytes[tiff + 1] === 0x49;
-  if (!littleEndian && !(bytes[tiff] === 0x4d && bytes[tiff + 1] === 0x4d)) return false;
+  if (!littleEndian && !(bytes[tiff] === 0x4d && bytes[tiff + 1] === 0x4d)) return 1;
   const ifd = tiff + data.getUint32(tiff + 4, littleEndian);
-  if (ifd + 2 > end) return false;
+  if (ifd + 2 > end) return 1;
   const entries = data.getUint16(ifd, littleEndian);
   for (let i = 0; i < entries; i += 1) {
     const entry = ifd + 2 + i * 12;
-    if (entry + 12 > end) return false;
+    if (entry + 12 > end) return 1;
     if (data.getUint16(entry, littleEndian) === 0x0112) {
       const orientation = data.getUint16(entry + 8, littleEndian);
-      return orientation >= 5 && orientation <= 8;
+      return orientation >= 1 && orientation <= 8 ? orientation : 1;
     }
   }
-  return false;
+  return 1;
 }

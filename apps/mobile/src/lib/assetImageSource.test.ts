@@ -54,6 +54,9 @@ describe("assetImageSource", () => {
       ),
     ).toStrictEqual({ uri: "https://host/api/assets/token-b/shot.png", cacheKey: first.cacheKey });
     expect(assetImageCacheKey(environmentId, resource, "1:2:5:2000:2000")).not.toBe(first.cacheKey);
+    expect(assetImageCacheKey(environmentId, resource, "1:2:5:1000:1000", true)).not.toBe(
+      first.cacheKey,
+    );
     expect(
       assetImageCacheKey(environmentId, { ...resource, path: "docs/other.png" }, "1:2:5:1000:1000"),
     ).not.toBe(first.cacheKey);

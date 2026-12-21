@@ -21,6 +21,7 @@ import {
   HTML_RENDER_FULLSCREEN_PARAM,
 } from "@t3tools/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import { IMAGE_THUMBNAIL_PARAM } from "@t3tools/shared/image";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import {
   DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
@@ -62,6 +63,7 @@ import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import * as ImageThumbnails from "./assets/ImageThumbnails.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -901,6 +903,21 @@ export const layerAssetRoute = HttpRouter.add(
           }),
         ),
       );
+    }
+    if (
+      "file" in asset &&
+      !("download" in asset) &&
+      url.value.searchParams.has(IMAGE_THUMBNAIL_PARAM)
+    ) {
+      const thumbnails = yield* ImageThumbnails.ImageThumbnails;
+      const thumbnail = yield* thumbnails.get(asset.path, asset.file);
+      if (thumbnail !== null) {
+        return bytesOrHeadResponse(
+          thumbnail,
+          assetResponseHeaders(asset.path, { mimeType: "image/jpeg" }),
+          request.method === "HEAD" ? "HEAD" : "GET",
+        );
+      }
     }
     return yield* assetFileResponse(
       { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },

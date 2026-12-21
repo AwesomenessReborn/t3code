@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import { imageThumbnailUrl } from "@t3tools/shared/image";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -304,6 +305,8 @@ export function ThreadMarkdownImage(props: {
   /** The size its message recorded, used until the asset URL brings the file's own. */
   readonly storedSize?: { readonly width: number; readonly height: number } | undefined;
   readonly srcFragment?: string;
+  /** Draws a small copy; the viewer opens the file itself. For images half a screen wide. */
+  readonly thumbnail?: boolean | undefined;
   readonly actionsSource?: MediaActionsSource;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
@@ -330,10 +333,20 @@ export function ThreadMarkdownImage(props: {
 
   return (
     <ThreadMarkdownImageView
-      uri={assetUrl._tag === "Success" ? assetUrl.url + (props.srcFragment ?? "") : null}
+      uri={
+        assetUrl._tag === "Success"
+          ? (props.thumbnail ? imageThumbnailUrl(assetUrl.url) : assetUrl.url) +
+            (props.srcFragment ?? "")
+          : null
+      }
       cacheKey={
         assetUrl._tag === "Success"
-          ? assetImageCacheKey(props.environmentId, props.resource, assetUrl.fileRevision)
+          ? assetImageCacheKey(
+              props.environmentId,
+              props.resource,
+              assetUrl.fileRevision,
+              props.thumbnail,
+            )
           : undefined
       }
       sourceKey={sourceKey}

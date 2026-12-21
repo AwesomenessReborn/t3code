@@ -4,6 +4,7 @@ import type { ComposerFileAttachment } from "../../composerDraftStore";
 import { type ChatFileAttachment, type ChatImageAttachment, isVideoAttachment } from "../../types";
 import type {
   AssetCreateUrlResult,
+  AssetImageDimensions,
   AssetResource,
   EnvironmentId,
   ScopedThreadRef,
@@ -24,8 +25,14 @@ import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import type { EditedImage, ImageAnnotationTarget } from "./ImageAnnotationOverlay";
 
+/** A small copy of an image, with the size of the image itself. */
+export interface ImageThumbnail extends AssetImageDimensions {
+  readonly src: string;
+}
+
 export interface ExpandedImageItem {
   src: string | null;
+  thumbnail?: ImageThumbnail;
   name: string;
   mimeType?: string;
   type?: "video";

@@ -5,6 +5,7 @@ import {
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
+  makeRevisionedAssetUrlFamily,
   retainShownAssetUrl,
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
@@ -34,11 +35,19 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   runtime: connectionAtomRuntime,
 });
 
-function useAssetUrlQuery(environmentId: EnvironmentId | null, resource: AssetResource | null) {
+const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
+
+function useAssetUrlQuery(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+  revision?: string | null,
+) {
   const result = useAtomValue(
-    environmentId !== null && resource !== null
-      ? assetEnvironment.createUrl({ environmentId, input: { resource } })
-      : IDLE_RESULT_ATOM,
+    environmentId === null || resource === null
+      ? IDLE_RESULT_ATOM
+      : revision === undefined
+        ? assetEnvironment.createUrl({ environmentId, input: { resource } })
+        : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
   );
   const connection = useAtomValue(
     environmentId !== null
@@ -54,12 +63,16 @@ function useAssetUrlQuery(environmentId: EnvironmentId | null, resource: AssetRe
   };
 }
 
-/** A signed URL for `resource` on the environment, with what the server knows of the file. */
+/**
+ * A signed URL for `resource` on the environment, with what the server knows of the file. Pass
+ * `revision` for a file that can change under its path: each new one asks for the URL again.
+ */
 export function useAssetUrlState(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
+  revision?: string | null,
 ): AssetUrlState {
-  return useAssetUrlQuery(environmentId, resource).state;
+  return useAssetUrlQuery(environmentId, resource, revision).state;
 }
 
 /**

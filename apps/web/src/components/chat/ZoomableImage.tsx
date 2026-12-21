@@ -18,6 +18,7 @@ import {
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { AttachmentImage } from "../media/AttachmentImage";
+import type { ImageThumbnail } from "./ExpandedImagePreview";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { isPressMove } from "~/lib/pressPointer";
 
@@ -58,6 +59,7 @@ export interface ZoomableImageHandle {
 
 export function ZoomableImage({
   src,
+  thumbnail,
   name,
   mimeType,
   onError,
@@ -65,6 +67,8 @@ export function ZoomableImage({
   ref,
 }: {
   src: string;
+  /** Shown at the size of the image until the image has loaded. */
+  thumbnail?: ImageThumbnail | undefined;
   name: string;
   mimeType?: string | undefined;
   onError: () => void;
@@ -75,7 +79,14 @@ export function ZoomableImage({
   const gt = useGT();
   const viewportRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(false);
-  const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
+  const [loaded, setLoaded] = useState(false);
+  // First the thumbnail, which the page often has already. It can be the file itself: then that is
+  // all to load.
+  const [first, setFirst] = useState(thumbnail);
+  const [naturalSize, setNaturalSize] = useState({
+    width: thumbnail?.width ?? 0,
+    height: thumbnail?.height ?? 0,
+  });
   const view = useOwnerWindow();
   const viewerSize = useSyncExternalStore(
     (onChange) => subscribeViewerSize(view, onChange),
@@ -275,20 +286,28 @@ export function ZoomableImage({
           name={name}
           mimeType={mimeType}
           // A discarded render never attaches the ref that cancels the download.
-          src={mounted ? src : undefined}
+          src={mounted ? (first?.src ?? src) : undefined}
           alt={name}
           draggable={false}
           className="block max-w-none select-none"
-          style={
-            naturalSize.width ? { width, height } : { maxWidth: "var(--media-width)", maxHeight }
-          }
-          onLoad={(event) => {
-            setNaturalSize({
-              width: event.currentTarget.naturalWidth,
-              height: event.currentTarget.naturalHeight,
-            });
+          style={{
+            ...(naturalSize.width
+              ? { width, height }
+              : { maxWidth: "var(--media-width)", maxHeight }),
+            ...(thumbnail && !loaded
+              ? { background: `url("${thumbnail.src}") 0 0 / 100% 100%` }
+              : {}),
           }}
-          onError={onError}
+          onLoad={(event) => {
+            const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
+            if (first && (width !== first.width || height !== first.height)) {
+              return setFirst(undefined);
+            }
+            setLoaded(true);
+            // After a failed load the thumbnail stands in for the image, at the size of the image.
+            if (first || src !== thumbnail?.src) setNaturalSize({ width, height });
+          }}
+          onError={first ? () => setFirst(undefined) : onError}
         />
       </div>
       <span className="sr-only" aria-live="polite">

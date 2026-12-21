@@ -78,9 +78,14 @@ export function ViewedImage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const state = useAssetUrlState(props.environmentId, props.asset.resource);
+  const { environmentId } = props;
+  const { threadId } = props.asset.resource;
+  const workspaceMutationId = useAtomValue(
+    environmentThreadDetails.workspaceMutationIdAtom({ environmentId, threadId }),
+  );
+  const state = useAssetUrlState(environmentId, props.asset.resource, workspaceMutationId);
   const svg = /\.svg$/i.test(props.asset.resource.path);
-  const bitmap = useAssetImageLoader(props.environmentId, props.asset.resource, svg ? null : state);
+  const bitmap = useAssetImageLoader(environmentId, props.asset.resource, svg ? null : state, true);
   const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);

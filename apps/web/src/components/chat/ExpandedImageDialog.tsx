@@ -136,6 +136,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const gt = useGT();
   const [imageOffset, setImageOffset] = useState(0);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
+  const [lastFailedSrc, setLastFailedSrc] = useState<string | null>(null);
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
   const zoomableImageRef = useRef<ZoomableImageHandle>(null);
   // Drawing happens in place over the current image, so the preview around it never moves.
@@ -251,6 +252,12 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     item.originalUrl && resolveExternalWebLinkHost(item.originalUrl) !== null ? (
       <OpenMediaLink originalUrl={item.originalUrl} />
     ) : null;
+  const failureText = openOriginalLink
+    ? gt`This image could not be loaded.`
+    : gt`Image unavailable. The file may have been moved or deleted.`;
+  // Without a connection the thumbnail may still be here when the image itself is not.
+  const standIn =
+    imageUnavailable && item.thumbnail?.src !== lastFailedSrc ? item.thumbnail : undefined;
   const accessibilityDetails = item.source ? snapShotAccessibilityDetails(item.source) : undefined;
   const showingAccessibilityDetails =
     Boolean(accessibilityDetails) && accessibilityDetailsSrc === item.src;
@@ -419,24 +426,22 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   className="h-[min(var(--media-height),40rem)] w-[min(var(--media-width),42rem)] transition-opacity duration-140 ease-out starting:opacity-0 rounded-lg border border-border/70 bg-background p-4 text-xs leading-5 shadow-2xl motion-reduce:transition-none"
                 />
               ) : null
-            ) : item.src === null || failedImageSrc === item.src ? (
+            ) : item.src === null || (imageUnavailable && !standIn) ? (
               <ExpandedMediaFailure>
-                <p>
-                  {openOriginalLink
-                    ? gt`This image could not be loaded.`
-                    : gt`Image unavailable. The file may have been moved or deleted.`}
-                </p>
+                <p>{failureText}</p>
                 {openOriginalLink}
               </ExpandedMediaFailure>
             ) : (
               <ZoomableImage
                 ref={zoomableImageRef}
                 key={`${index}:${item.src}`}
-                src={item.src}
+                src={standIn?.src ?? item.src}
+                thumbnail={item.thumbnail}
                 name={item.name}
                 mimeType={itemMimeType(item)}
                 onError={() => {
                   setFailedImageSrc(item.src);
+                  setLastFailedSrc(standIn?.src ?? item.src);
                   setEditing(false);
                   setEditStatus({ dirty: false, saving: false });
                 }}
@@ -454,6 +459,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   ) : undefined
                 }
               />
+            )}
+            {standIn && (
+              <p role="alert" className="mt-2 text-center text-sm text-white">
+                {failureText}
+              </p>
             )}
           </div>
         </MediaActions>

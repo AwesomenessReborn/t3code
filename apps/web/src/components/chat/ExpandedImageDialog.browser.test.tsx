@@ -68,11 +68,19 @@ describe("ExpandedImageDialog", () => {
   it("disables Draw on image when the image fails to load", async () => {
     const file = new File(["not an image"], "shot.png", { type: "image/png" });
     const edit = { file, name: "shot.png", mimeType: "image/png", save: vi.fn() };
+    const failing = { src: "data:image/png;base64,AAAA", mimeType: "image/png", edit };
+    // Its own size is 300 x 150, and it stands in for an image of this size.
+    const thumbnail = {
+      src: document.createElement("canvas").toDataURL(),
+      width: 200,
+      height: 100,
+    };
     await using screen = await render(
       <ExpandedImageDialog
         preview={{
           images: [
-            { src: "data:image/png;base64,AAAA", name: "shot.png", mimeType: "image/png", edit },
+            { ...failing, name: "shot.png" },
+            { ...failing, src: `${failing.src}AAAA`, name: "small.png", thumbnail },
           ],
           index: 0,
         }}
@@ -83,6 +91,34 @@ describe("ExpandedImageDialog", () => {
 
     await expect.element(screen.getByText(/could not be loaded|Image unavailable/)).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Draw on image" })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Next media" }));
+    await expect.element(screen.getByText(/could not be loaded|Image unavailable/)).toBeVisible();
+    const standIn = screen.getByRole("img", { name: "small.png" });
+    await expect.element(standIn).toHaveAttribute("src", thumbnail.src);
+    await expect.element(standIn).toHaveStyle({ width: "200px", height: "100px" });
+    await expect.element(screen.getByRole("button", { name: "Draw on image" })).toBeDisabled();
+  });
+
+  it("loads an image unless its thumbnail is the file itself", async () => {
+    const canvas = document.createElement("canvas").toDataURL();
+    const images = [
+      { src: "data:,", name: "whole.png", thumbnail: { src: canvas, width: 300, height: 150 } },
+      // Written again in another shape since the server told its size.
+      { src: canvas, name: "new.png", thumbnail: { src: `${canvas}#`, width: 300, height: 100 } },
+    ];
+    await using screen = await render(
+      <ExpandedImageDialog preview={{ images, index: 0 }} onClose={vi.fn()} />,
+      { router: false },
+    );
+    for (const { name } of images) {
+      const image = screen.getByRole("img", { name });
+      // The thumbnail is behind the image until the image has loaded.
+      await vi.waitFor(() => expect(image.element()).toHaveProperty("style.background", ""));
+      await expect.element(image).toHaveStyle({ width: "300px", height: "150px" });
+      expect(screen.getByRole("alert").query()).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Next media" }));
+    }
   });
 
   it("Enter saves after using the canvas following a toolbar click", async () => {

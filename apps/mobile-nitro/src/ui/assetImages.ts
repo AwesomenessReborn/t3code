@@ -1,6 +1,7 @@
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetUrlState } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import { imageThumbnailUrl } from "@t3tools/shared/image";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 import { useLayoutEffect } from "react";
 
@@ -115,11 +116,13 @@ function holdImage(image: AssetImage) {
 /**
  * The loader of an environment's image, null until it has a URL. An image whose content has a key
  * stays on the phone as a file and leaves the memory after its last view. Others load by URL.
+ * With `thumbnail`, it is the server's small copy of the image.
  */
 export function useAssetImageLoader(
   environmentId: EnvironmentId,
   resource: AssetResource,
   state: AssetUrlState | null,
+  thumbnail = false,
 ): ImageLoader | null {
   // The React Compiler would keep a loader from an earlier render, which may be freed by now.
   "use no memo";
@@ -127,12 +130,11 @@ export function useAssetImageLoader(
   // renders them again when it comes back, which takes a loader before the view asks for one.
   useInspectorPane();
   const asset = state?._tag === "Success" ? state : null;
-  const key =
-    asset === null ? undefined : assetImageCacheKey(environmentId, resource, asset.fileRevision);
-  const image =
-    asset === null || key === undefined ? null : assetImage(environmentId, key, asset.url);
+  const url = asset === null ? null : thumbnail ? imageThumbnailUrl(asset.url) : asset.url;
+  const key = assetImageCacheKey(environmentId, resource, asset?.fileRevision, thumbnail);
+  const image = url === null || key === undefined ? null : assetImage(environmentId, key, url);
   // Before the next task, so an image that a view has just taken is never freed.
   useLayoutEffect(() => (image === null ? undefined : holdImage(image)), [image]);
-  if (asset === null) return null;
-  return image === null ? imageLoaderFor(asset.url) : image.loader;
+  if (url === null) return null;
+  return image === null ? imageLoaderFor(url) : image.loader;
 }

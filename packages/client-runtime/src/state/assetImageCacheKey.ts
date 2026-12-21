@@ -9,13 +9,19 @@ import { sourceControlClients } from "../sourceControlClients.ts";
 /**
  * Signed URLs change on each mint and reconnect, so a URL-keyed cache misses every time.
  * Content that cannot change caches under its identity, and host files under the revision the
- * server read. Anything else stays keyed by URL.
+ * server read. Anything else stays keyed by URL. A thumbnail has a key of its own, so that it never
+ * shows where the image itself belongs.
  */
 export function assetImageCacheKey(
   environmentId: EnvironmentId,
   resource: AssetResource,
   fileRevision?: string,
+  thumbnail = false,
 ): string | undefined {
+  if (thumbnail) {
+    const key = assetImageCacheKey(environmentId, resource, fileRevision);
+    return key && `${key}:thumbnail`;
+  }
   switch (resource._tag) {
     case "attachment":
       return `t3-attachment:${JSON.stringify([environmentId, resource.attachmentId])}`;
